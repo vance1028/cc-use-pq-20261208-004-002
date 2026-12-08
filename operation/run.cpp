@@ -39,6 +39,18 @@ private:
 }
 
 RunSummary perform(const Plan& plan) {
+    for (const auto& period : plan.periods) {
+        const bool has_interval =
+            std::any_of(period.pipe_ranges.begin(), period.pipe_ranges.end(),
+                        [](const std::optional<RateRange>& range) { return range.has_value(); }) ||
+            std::any_of(period.port_ranges.begin(), period.port_ranges.end(),
+                        [](const std::optional<RateRange>& range) { return range.has_value(); });
+        if (has_interval) {
+            throw std::runtime_error(
+                "plan declares uncertain flow intervals; run the certificate mode "
+                "(tracer-handoff PLAN --certify OUTPUT) instead of a deterministic replay");
+        }
+    }
     return perform(plan, initial_field(plan));
 }
 

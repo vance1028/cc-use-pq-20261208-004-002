@@ -1,4 +1,5 @@
 #include "delivery/output.hpp"
+#include "delivery/publish.hpp"
 
 #include <fstream>
 #include <iomanip>

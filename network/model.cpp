@@ -15,6 +15,9 @@ constexpr Rate max_rate = 100000000;
 constexpr std::uint64_t max_updates = 300000000;
 constexpr std::size_t max_records = 512;
 constexpr std::size_t max_windows = 4096;
+constexpr std::size_t max_interval_values = 101;
+constexpr std::size_t max_uncertain_pipes = 2;
+constexpr std::size_t max_uncertain_terminals = 2;
 
 bool in_range(double value, double lower, double upper) {
     return std::isfinite(value) && value >= lower && value <= upper;
@@ -83,15 +86,74 @@ Time admissible_step(const Pipe& pipe, Rate rate, Time current) {
     return bound < current ? static_cast<Time>(std::floor(bound)) : current;
 }
 
+void check_interval(const RateRange& range, bool pipe_interval, const std::string& label) {
+    if (range.low > range.high) {
+        throw std::runtime_error("inverted flow interval: " + label);
+    }
+    if (range.low < -max_rate || range.high > max_rate ||
+        (!pipe_interval && range.low < 0)) {
+        throw std::runtime_error("flow interval outside supported range: " + label);
+    }
+    if (range.integer_count() > max_interval_values) {
+        throw std::runtime_error("flow interval contains more than 101 integer values: " + label);
+    }
+    if (pipe_interval && !(range.low < 0 && range.high > 0)) {
+        throw std::runtime_error("pipe flow interval must contain both positive and negative values: " +
+                                 label);
+    }
+}
+
+void check_interval_limits(const Plan& p) {
+    std::set<std::size_t> uncertain_pipes;
+    std::set<std::size_t> uncertain_ports;
+    for (const auto& period : p.periods) {
+        for (std::size_t i = 0; i < period.pipe_ranges.size(); ++i) {
+            if (period.pipe_ranges[i]) {
+                uncertain_pipes.insert(i);
+            }
+        }
+        for (std::size_t i = 0; i < period.port_ranges.size(); ++i) {
+            if (period.port_ranges[i]) {
+                uncertain_ports.insert(i);
+            }
+        }
+    }
+    if (uncertain_pipes.size() > max_uncertain_pipes) {
+        throw std::runtime_error("at most two pipe segments may carry flow intervals");
+    }
+    if (uncertain_ports.size() > max_uncertain_terminals) {
+        throw std::runtime_error("at most two terminals may carry flow intervals");
+    }
+}
+
 void compile_period(const Plan& p, Period& period) {
-    if (period.pipe_flows.size() != p.pipes.size() || period.port_flows.size() != p.ports.size()) {
+    // Plans built through the parser carry parallel range vectors; plans
+    // assembled directly by callers may leave them empty, which means every
+    // meter is a trusted fixed value.
+    if (period.pipe_ranges.empty()) {
+        period.pipe_ranges.assign(p.pipes.size(), std::nullopt);
+    }
+    if (period.port_ranges.empty()) {
+        period.port_ranges.assign(p.ports.size(), std::nullopt);
+    }
+    if (period.pipe_flows.size() != p.pipes.size() || period.port_flows.size() != p.ports.size() ||
+        period.pipe_ranges.size() != p.pipes.size() ||
+        period.port_ranges.size() != p.ports.size()) {
         throw std::runtime_error("incomplete rate assignments: " + period.name);
     }
     std::vector<Rate> excess(p.nodes.size());
     auto step = p.requested_step;
+    bool has_interval = false;
     for (std::size_t i = 0; i < p.pipes.size(); ++i) {
-        const auto q = period.pipe_flows[i];
         const auto& pipe = p.pipes[i];
+        if (period.pipe_ranges[i]) {
+            const auto& range = *period.pipe_ranges[i];
+            check_interval(range, true, pipe.name);
+            has_interval = true;
+            step = admissible_step(pipe, range.largest_abs(), step);
+            continue;
+        }
+        const auto q = period.pipe_flows[i];
         if (q < -max_rate || q > max_rate) {
             throw std::runtime_error("pipe flow outside supported range: " + pipe.name);
         }
@@ -102,15 +164,26 @@ void compile_period(const Plan& p, Period& period) {
     for (std::size_t i = 0; i < p.ports.size(); ++i) {
         const auto& port = p.ports[i];
         const auto& flow = period.port_flows[i];
-        if (flow.rate < 0 || flow.rate > max_rate || !in_range(flow.concentration, 0, max_concentration) ||
+        if (!in_range(flow.concentration, 0, max_concentration) ||
             (port.kind == PortKind::outlet && flow.concentration != 0)) {
+            throw std::runtime_error("invalid terminal rate or assay: " + port.name);
+        }
+        if (period.port_ranges[i]) {
+            const auto& range = *period.port_ranges[i];
+            check_interval(range, false, port.name);
+            has_interval = true;
+            continue;
+        }
+        if (flow.rate < 0 || flow.rate > max_rate) {
             throw std::runtime_error("invalid terminal rate or assay: " + port.name);
         }
         excess[port.node] += port.kind == PortKind::supply ? flow.rate : -flow.rate;
     }
-    for (std::size_t i = 0; i < excess.size(); ++i) {
-        if (excess[i] != 0) {
-            throw std::runtime_error("volume imbalance at " + p.nodes[i].name + " in " + period.name);
+    if (!has_interval) {
+        for (std::size_t i = 0; i < excess.size(); ++i) {
+            if (excess[i] != 0) {
+                throw std::runtime_error("volume imbalance at " + p.nodes[i].name + " in " + period.name);
+            }
         }
     }
     if (step == 0) {
@@ -210,6 +283,7 @@ void compile(Plan& plan) {
     check_names(plan.windows);
     geometry(plan);
     seed_ranges(plan);
+    check_interval_limits(plan);
     calendar(plan);
     event_index(plan);
 }

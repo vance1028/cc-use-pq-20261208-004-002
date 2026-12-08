@@ -1,7 +1,9 @@
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <istream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,12 +38,31 @@ struct PortFlow {
     double concentration{};
 };
 
+// Inclusive integer flow interval [low, high] in mL/s. A pipe interval used by
+// the certificate feature must straddle zero (the direction is the unknown);
+// terminal intervals stay non-negative because terminal rates are non-negative.
+struct RateRange {
+    Rate low{};
+    Rate high{};
+
+    std::size_t integer_count() const noexcept {
+        return static_cast<std::size_t>(high - low + 1);
+    }
+    Rate largest_abs() const noexcept {
+        return std::max(std::abs(low), std::abs(high));
+    }
+};
+
 struct Period {
     std::string name;
     Time duration{};
     std::vector<Rate> pipe_flows;
     std::vector<PortFlow> port_flows;
     Time max_step{};
+    // Parallel to pipe_flows/port_flows: engaged only when the row was declared
+    // as an interval. Empty optional means the meter is a trusted fixed value.
+    std::vector<std::optional<RateRange>> pipe_ranges{};
+    std::vector<std::optional<RateRange>> port_ranges{};
 };
 
 struct Window {

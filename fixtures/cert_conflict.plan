@@ -1,0 +1,16 @@
+# Unbalanceable certificate case: the trusted terminals demand a pipe flow of
+# 1000 mL/s while the declared interval only covers [-5, 5]. The certificate
+# mode must report the conflict before any transport replay.
+tracer-plan 1
+step 100000
+node a
+node b
+pipe line a b 2 2 2 0
+supply feed_a a
+outlet draw_b b
+period stuck 1000000
+flow-range line -5 5
+terminal feed_a 1000 0
+terminal draw_b 1000
+end
+window ticket draw_b 0 1000000 0 1

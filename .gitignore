@@ -1,3 +1,6 @@
 /build/
 /build-asan/
 /out/
+/resource-output/
+__pycache__/
+*.pyc

@@ -1,0 +1,32 @@
+# Certificate fixture with two periods and a window crossing the period
+# boundary. Each period has its own balanced manifold; a global interpretation
+# is the Cartesian product and the spanning window consumes both choices from
+# the same coherent replay.
+tracer-plan 1
+step 50000
+node a
+node b
+pipe probe a b 4 4 4 0
+seed probe 0 2 8
+pipe keeper a b 4 4 4 1
+supply feed_a a
+outlet draw_a a
+supply feed_b b
+outlet draw_b b
+period day 500000
+flow-range probe -4 4
+flow-range keeper -4 4
+terminal feed_a 4 0
+terminal-range draw_a 0 8
+terminal feed_b 0 0
+terminal-range draw_b 0 8
+end
+period night 300000
+flow-range probe -2 2
+flow-range keeper -2 2
+terminal feed_a 2 0
+terminal-range draw_a 0 4
+terminal feed_b 0 0
+terminal-range draw_b 0 4
+end
+window span_b draw_b 400000 800000 0 10

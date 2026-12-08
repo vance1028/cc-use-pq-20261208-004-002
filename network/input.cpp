@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <initializer_list>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -12,6 +13,25 @@
 
 namespace handoff {
 namespace {
+
+bool kind_in(const std::string& kind, std::initializer_list<const char*> names) {
+    for (const char* name : names) {
+        if (kind == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_pipe_range_kind(const std::string& kind) {
+    return kind_in(kind, {"flow-range", "range-flow", "flow-interval", "interval-flow",
+                          "pipe-range", "range-pipe"});
+}
+
+bool is_terminal_range_kind(const std::string& kind) {
+    return kind_in(kind, {"terminal-range", "range-terminal", "terminal-interval",
+                          "interval-terminal", "port-range", "range-port"});
+}
 
 class Line {
 public:
@@ -180,7 +200,9 @@ private:
         const auto duration = line.integer("duration microseconds");
         periods_.add(name, 512);
         plan_.periods.push_back({std::move(name), duration,
-             std::vector<Rate>(plan_.pipes.size()), std::vector<PortFlow>(plan_.ports.size()), 0});
+             std::vector<Rate>(plan_.pipes.size()), std::vector<PortFlow>(plan_.ports.size()), 0,
+             std::vector<std::optional<RateRange>>(plan_.pipes.size()),
+             std::vector<std::optional<RateRange>>(plan_.ports.size())});
         pipe_seen_.assign(plan_.pipes.size(), false);
         port_seen_.assign(plan_.ports.size(), false);
         state_ = State::period;
@@ -193,12 +215,35 @@ private:
         seen[id] = true;
     }
 
+    void read_pipe_range(Line& line, Period& period) {
+        const auto id = pipes_.lookup(line.word("pipe name"));
+        mark(pipe_seen_, id);
+        RateRange range;
+        range.low = line.integer<Rate>("range low mL/s");
+        range.high = line.integer<Rate>("range high mL/s");
+        period.pipe_ranges[id] = range;
+    }
+
+    void read_terminal_range(Line& line, Period& period) {
+        const auto id = ports_.lookup(line.word("terminal name"));
+        mark(port_seen_, id);
+        RateRange range;
+        range.low = line.integer<Rate>("range low mL/s");
+        range.high = line.integer<Rate>("range high mL/s");
+        period.port_ranges[id] = range;
+        if (plan_.ports[id].kind == PortKind::supply) {
+            period.port_flows[id].concentration = line.number("supply concentration");
+        }
+    }
+
     void read_period_row(const std::string& kind, Line& line) {
         auto& period = plan_.periods.back();
         if (kind == "flow") {
             const auto id = pipes_.lookup(line.word("pipe name"));
             mark(pipe_seen_, id);
             period.pipe_flows[id] = line.integer("signed flow mL/s");
+        } else if (is_pipe_range_kind(kind)) {
+            read_pipe_range(line, period);
         } else if (kind == "terminal") {
             const auto id = ports_.lookup(line.word("port name"));
             mark(port_seen_, id);
@@ -207,6 +252,8 @@ private:
             if (plan_.ports[id].kind == PortKind::supply) {
                 flow.concentration = line.number("supply concentration");
             }
+        } else if (is_terminal_range_kind(kind)) {
+            read_terminal_range(line, period);
         } else if (kind == "end") {
             for (std::size_t i = 0; i < pipe_seen_.size(); ++i) {
                 if (!pipe_seen_[i]) {

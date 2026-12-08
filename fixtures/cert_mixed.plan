@@ -1,0 +1,27 @@
+# Certificate fixture: two sign-ambiguous parallel pipes and two interval
+# terminals form one balanced manifold. Every global interpretation is a
+# coherent full-plan replay; the same choices drive every window.
+tracer-plan 1
+step 100000
+node a
+node b
+pipe probe a b 8 8 8 0
+seed probe 0 3 10
+pipe keeper a b 8 8 8 0.5
+supply feed_a a
+outlet draw_a a
+supply feed_b b
+outlet draw_b b
+outlet spare_b b
+period mixed 1000000
+flow-range probe -40 40
+flow-range keeper -40 40
+terminal-range feed_a 0 100 0
+terminal-range draw_a 0 100
+terminal feed_b 1000 0
+terminal draw_b 1000
+terminal spare_b 0
+end
+window check_a draw_a 200000 1000000 0.02 3
+window bulk_b draw_b 0 1000000 0.5 1
+window still_b spare_b 100000 900000 0 0
